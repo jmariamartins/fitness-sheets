@@ -409,6 +409,50 @@
     line-height: 1;
   }
 
+
+  /* ── Workout player (🎥) ── */
+  .cam-btn {
+    border: none; background: #1a1a1a; color: #fff; cursor: pointer;
+    border-radius: 999px; padding: 3px 9px; font-size: 0.85rem; line-height: 1.2;
+    margin-right: 8px; vertical-align: middle;
+  }
+  .cam-btn:hover { background: #444; }
+  .wp-overlay {
+    display: none; position: fixed; inset: 0; z-index: 1200;
+    background: #0f0f0f; color: #fff;
+    flex-direction: column; align-items: center; padding: 12px 12px 16px;
+    font-family: 'Inter', sans-serif;
+  }
+  .wp-overlay.active { display: flex; }
+  .wp-top { width: 100%; max-width: 900px; display: flex; align-items: center; gap: 8px; }
+  .wp-title { flex: 1; font-size: 0.8rem; color: #bbb; line-height: 1.3; }
+  .wp-title strong { color: #fff; display: block; font-size: 0.95rem; }
+  .wp-btn {
+    background: #333; color: #fff; border: none; border-radius: 8px; cursor: pointer;
+    padding: 9px 13px; font-size: 0.95rem; font-weight: 600;
+  }
+  .wp-btn:hover { background: #4a4a4a; }
+  .wp-btn.on { background: #2d6a4f; }
+  .wp-stage {
+    flex: 1; min-height: 0; width: 100%; max-width: 900px; margin: 10px 0;
+    background: #fff; border-radius: 12px; overflow: hidden; position: relative;
+  }
+  .wp-stage canvas { width: 100%; height: 100%; display: block; }
+  .wp-info { width: 100%; max-width: 900px; text-align: center; }
+  .wp-name { font-size: 1.35rem; font-weight: 700; font-family: 'Space Grotesk', sans-serif; }
+  .wp-reps { font-size: 0.95rem; color: #bbb; margin-top: 2px; }
+  .wp-phase { font-size: 0.9rem; color: #7fd1a6; margin-top: 2px; min-height: 1.2em; }
+  .wp-time { font-size: 2.2rem; font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0 6px; }
+  .wp-bar { height: 6px; border-radius: 99px; background: #444; overflow: hidden; }
+  .wp-bar > div { height: 100%; width: 0; background: #4caf80; }
+  .wp-bar.block > div { background: #5b9bd5; }
+  .wp-bar { margin-bottom: 6px; }
+  .wp-count { font-size: 0.75rem; color: #999; margin-bottom: 8px; }
+  .wp-controls { display: flex; gap: 10px; justify-content: center; }
+  .wp-controls .wp-btn { min-width: 56px; font-size: 1.1rem; }
+  .wp-done { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    flex-direction: column; gap: 14px; background: #fff; color: #1a1a1a; font-size: 1.4rem; font-weight: 700; }
+  .wp-done.active { display: flex; }
 </style>
 </head>
 <body>
@@ -992,6 +1036,261 @@
       closeYtPopup();
     }
   });
+</script>
+
+
+
+<!-- ═════════ WORKOUT PLAYER ═════════ -->
+<div class="wp-overlay" id="wpOverlay">
+  <div class="wp-top">
+    <div class="wp-title"><span id="wpDay"></span><strong id="wpBlock"></strong></div>
+    <button class="wp-btn" id="wpMode" title="Alternar modo">Guiado</button>
+    <button class="wp-btn on" id="wpSound" title="Som">🔊</button>
+    <button class="wp-btn" id="wpClose" title="Fechar">✕</button>
+  </div>
+  <div class="wp-stage">
+    <canvas id="wpCanvas"></canvas>
+    <div class="wp-done" id="wpDone"><div>Bloco concluído ✓</div>
+      <div><button class="wp-btn" id="wpRestart">↻ Repetir</button> <button class="wp-btn" id="wpDoneClose">Fechar</button></div></div>
+  </div>
+  <div class="wp-info">
+    <div class="wp-name" id="wpName"></div>
+    <div class="wp-reps" id="wpReps"></div>
+    <div class="wp-phase" id="wpPhase"></div>
+    <div class="wp-time" id="wpTime"></div>
+    <div class="wp-bar"><div id="wpBarEx"></div></div>
+    <div class="wp-bar block"><div id="wpBarBlock"></div></div>
+    <div class="wp-count" id="wpCount"></div>
+    <div class="wp-controls">
+      <button class="wp-btn" id="wpPrev">⏮</button>
+      <button class="wp-btn" id="wpPlay">⏸</button>
+      <button class="wp-btn" id="wpNext">⏭</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  // ───────── Configuração (ajustável) ─────────
+  var REP_SEC = 3;            // segundos por repetição
+  var REST_BETWEEN_SETS = 30; // descanso entre séries "to fatigue"
+  var BEEP_SEC = 0.6;         // duração do beep ao mudar de exercício
+  var PREVIEW_DYNAMIC = 6;    // modo Resumo: segundos (exercícios com animação)
+  var PREVIEW_STATIC = 4;     // modo Resumo: segundos (imagem fixa)
+  // Recortes dos fotogramas das imagens compostas (px da imagem original; ref = largura x altura)
+  var FR = {"banded-monster-walk.jpg":{"ref":[1288,832],"bg":[5,5],"f":[[52,352],[457,757],[848,1148]]},"backward-lunge-with-twist.jpg":{"ref":[1403,752],"bg":[1390,10],"f":[{"x":[-30,720],"clear":[[625,600,730,752]]},{"x":[625,1375],"clear":[[600,0,716,560]]}]},"band-tricep_push-down.jpg":{"ref":[1297,816],"bg":[5,5],"f":[[182,562],[595,975]]},"high-knee-rhythm-bounding.jpg":{"ref":[1024,1024],"bg":[5,5],"f":[[110,490],[590,970]]},"hip-circles.jpg":{"ref":[1131,944],"bg":[5,5],"f":[[0,567],[568,1131]]},"open-book-cross.jpg":{"ref":[1024,1024],"bg":[5,5],"f":[{"x":[20,526],"clear":[[520,330,530,420]],"fill":[512,370]},{"x":[485,1005],"clear":[[485,430,527,520]],"fill":[535,470]}]},"rotator-cuff-WITY.jpg":{"ref":[1129,944],"bg":[5,5],"f":[[-65,585],[675,1325]]},"side-shuffle.jpg":{"ref":[1024,1024],"bg":[5,5],"f":[[75,485],[555,965]]},"inchworm.jpg":{"ref":[1342,784],"bg":[5,5],"f":[[80,168],[200,389],[399,826],[823,1303]]}};
+
+  var $ = function (id) { return document.getElementById(id); };
+  var overlay = $('wpOverlay'), canvas = $('wpCanvas'), ctx = canvas.getContext('2d');
+  var queue = [], idx = 0, elapsed = 0, paused = false, mode = 'guided', sound = true;
+  var running = false, lastTs = 0, finished = false, audio = null, wake = null;
+  var imgCache = {};
+
+  // ───────── Duração de cada exercício ─────────
+  function plan(reps) {
+    var s = reps.toLowerCase(), m;
+    var each = /each (leg|side|foot)/.test(s) ? 2 : 1;
+    if ((m = s.match(/hold (\d+) min, rest (\d+) min/))) {
+      var n = (s.match(/^(\d+)×/) || [0, 3])[1] * 1;
+      return { sets: n, work: m[1] * 60, rest: m[2] * 60 };
+    }
+    if ((m = s.match(/(\d+)\s*s×(\d+)/))) return { sets: m[2] * 1, work: m[1] * 1, rest: 0 };
+    if ((m = s.match(/(\d+)\s*(min|sec) per round · (\d+) rounds/)))
+      return { sets: m[3] * 1, work: m[1] * (m[2] === 'min' ? 60 : 1), rest: 0 };
+    if ((m = s.match(/(\d+)\s*min × (\d+) rounds/))) return { sets: m[2] * 1, work: m[1] * 60, rest: 0 };
+    if ((m = s.match(/^(\d+)× (hold )?to fatigue/))) return { sets: m[1] * 1, work: 30 * each, rest: REST_BETWEEN_SETS };
+    if ((m = s.match(/^(\d+)× each leg/))) return { sets: m[1] * 1, work: 10 * REP_SEC * 2, rest: REST_BETWEEN_SETS };
+    if ((m = s.match(/^(\d+)×(\d+)/))) {
+      var shape = /each shape/.test(s) ? 4 : each;
+      return { sets: m[1] * 1, work: m[2] * REP_SEC * shape, rest: REST_BETWEEN_SETS };
+    }
+    if ((m = s.match(/^×(\d+)/))) {
+      var mult = /each shape/.test(s) ? 4 : (/each direction each foot/.test(s) ? 4 : each || 1);
+      if (/each direction/.test(s) && !/each foot/.test(s)) mult = 2;
+      return { sets: 1, work: m[1] * REP_SEC * mult, rest: 0 };
+    }
+    return { sets: 1, work: 30, rest: 0 };
+  }
+  function totalOf(ex) {
+    if (mode === 'preview') return ex.dynamic ? PREVIEW_DYNAMIC : PREVIEW_STATIC;
+    var p = ex.plan; return p.sets * p.work + (p.sets - 1) * p.rest;
+  }
+
+  // ───────── Imagens e fotogramas ─────────
+  function fileOf(src) { return src.split('/').pop(); }
+  function loadImg(src) {
+    if (imgCache[src]) return imgCache[src];
+    imgCache[src] = new Promise(function (res) {
+      var im = new Image();
+      im.onload = function () { res(buildFrames(im, fileOf(src))); };
+      im.onerror = function () { res(null); };
+      im.src = src;
+    });
+    return imgCache[src];
+  }
+  function px(im, x, y) {
+    try {
+      var c = document.createElement('canvas'); c.width = c.height = 1;
+      var g = c.getContext('2d'); g.drawImage(im, x, y, 1, 1, 0, 0, 1, 1);
+      var d = g.getImageData(0, 0, 1, 1).data; return 'rgb(' + d[0] + ',' + d[1] + ',' + d[2] + ')';
+    } catch (e) { return '#fff'; }
+  }
+  function buildFrames(im, name) {
+    var W = im.naturalWidth, H = im.naturalHeight, cfg = FR[name];
+    if (!cfg) return { fs: [{ src: im, sx: 0, sy: 0, sw: W, sh: H }], H: H };
+    var k = W / cfg.ref[0], bg = px(im, cfg.bg[0] * k, cfg.bg[1] * k), fs = [];
+    cfg.f.forEach(function (fr) {
+      var d = Array.isArray(fr) ? { x: fr } : fr, x0 = d.x[0] * k, w = Math.round((d.x[1] - d.x[0]) * k);
+      var c = document.createElement('canvas'); c.width = w; c.height = H;
+      var g = c.getContext('2d'); g.fillStyle = bg; g.fillRect(0, 0, w, H);
+      var s0 = Math.max(0, x0), s1 = Math.min(W, x0 + w);
+      if (s1 > s0) g.drawImage(im, s0, 0, s1 - s0, H, s0 - x0, 0, s1 - s0, H);
+      (d.clear || []).forEach(function (r) {
+        g.fillStyle = d.fill ? px(im, d.fill[0] * k, d.fill[1] * k) : bg;
+        g.fillRect(r[0] * k - x0, r[1] * k, (r[2] - r[0]) * k, (r[3] - r[1]) * k);
+      });
+      fs.push({ src: c, sx: 0, sy: 0, sw: w, sh: H });
+    });
+    return { fs: fs, H: H };
+  }
+
+  // ───────── Desenho ─────────
+  function fit() {
+    var r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, r.width * dpr); canvas.height = Math.max(1, r.height * dpr);
+  }
+  function ease(t) { return t * t * (3 - 2 * t); }
+  function draw(fr, k, frac) {
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (!fr) return;
+    var cw = canvas.width, ch = canvas.height, pad = 0.04 * Math.min(cw, ch), maxW = 0;
+    fr.fs.forEach(function (f) { maxW = Math.max(maxW, f.sw); });
+    var s = Math.min((cw - 2 * pad) / maxW, (ch - 2 * pad) / fr.H);
+    function put(i, a) {
+      var f = fr.fs[i]; ctx.globalAlpha = a;
+      ctx.drawImage(f.src, f.sx, f.sy, f.sw, f.sh, (cw - f.sw * s) / 2, (ch - f.sh * s) / 2, f.sw * s, f.sh * s);
+    }
+    put(k, 1);
+    if (frac > 0 && k + 1 < fr.fs.length) put(k + 1, ease(frac));
+    ctx.globalAlpha = 1;
+  }
+
+  // ───────── Estado de reprodução ─────────
+  function phaseOf(ex, t) {
+    if (mode === 'preview') return { work: true, tw: t, label: '' };
+    var p = ex.plan, len = p.work + p.rest, s = Math.min(Math.floor(t / len), p.sets - 1), w = t - s * len;
+    var label = p.sets > 1 ? 'Série ' + (s + 1) + '/' + p.sets : '';
+    if (w < p.work) return { work: true, tw: w, label: label };
+    return { work: false, tw: 0, label: 'Descanso · ' + label };
+  }
+  function fmt(sec) { sec = Math.max(0, Math.ceil(sec)); return Math.floor(sec / 60) + ':' + ('0' + (sec % 60)).slice(-2); }
+
+  function show(i, withBeep) {
+    idx = i; elapsed = 0; finished = false; $('wpDone').classList.remove('active');
+    var ex = queue[idx];
+    $('wpName').textContent = ex.name; $('wpReps').textContent = ex.reps;
+    $('wpCount').textContent = 'Exercício ' + (idx + 1) + ' de ' + queue.length;
+    ex.frames = null;
+    loadImg(ex.img).then(function (fr) { if (queue[idx] === ex) { ex.frames = fr; ex.dynamic = !!(fr && fr.fs.length > 1); } });
+    ex.dynamic = !!FR[fileOf(ex.img)];
+    if (withBeep) beep();
+    if (queue[idx + 1]) loadImg(queue[idx + 1].img);
+  }
+  function tick(ts) {
+    if (!running) return;
+    var dt = Math.min(0.1, (ts - lastTs) / 1000); lastTs = ts;
+    var ex = queue[idx];
+    if (!paused && !finished) {
+      elapsed += dt;
+      if (elapsed >= totalOf(ex)) {
+        if (idx + 1 < queue.length) show(idx + 1, true);
+        else { finished = true; beep(); $('wpDone').classList.add('active'); }
+      }
+    }
+    ex = queue[idx];
+    var tot = totalOf(ex), ph = phaseOf(ex, Math.min(elapsed, tot));
+    var fr = ex.frames, k = 0, frac = 0;
+    if (fr && fr.fs.length > 1) {
+      var n = fr.fs.length, u = 0;
+      if (ph.work) {
+        var cyc = (ph.tw % REP_SEC) / REP_SEC, q = cyc < 0.5 ? cyc * 2 : (1 - cyc) * 2;
+        u = Math.min(1, Math.max(0, (q - 0.12) / 0.76));
+      }
+      var f = u * (n - 1); k = Math.min(n - 2, Math.floor(f)); frac = f - k;
+    }
+    draw(fr, k, frac);
+    $('wpTime').textContent = fmt(tot - elapsed);
+    $('wpPhase').textContent = ph.label;
+    $('wpBarEx').style.width = Math.min(100, elapsed / tot * 100) + '%';
+    $('wpBarBlock').style.width = Math.min(100, (idx + Math.min(1, elapsed / tot)) / queue.length * 100) + '%';
+    requestAnimationFrame(tick);
+  }
+
+  // ───────── Som e ecrã ligado ─────────
+  function beep() {
+    if (!sound || !audio) return;
+    try {
+      var o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+      o.type = 'sine'; o.frequency.value = 880; o.connect(g); g.connect(audio.destination);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.4, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + BEEP_SEC);
+      o.start(t); o.stop(t + BEEP_SEC + 0.05);
+    } catch (e) {}
+  }
+
+  // ───────── Abrir / fechar ─────────
+  function openPlayer(block) {
+    var items = block.querySelectorAll('[onclick^="showEx("]');
+    queue = [];
+    items.forEach(function (el) {
+      var m = el.getAttribute('onclick').match(/showEx\('([^']*)','([^']*)','([^']*)'\)/);
+      if (m) queue.push({ name: m[1], reps: m[2], img: m[3], plan: plan(m[2]) });
+    });
+    if (!queue.length) return;
+    var label = block.querySelector('.block-label'), card = block.closest('.day-card');
+    $('wpBlock').textContent = label.textContent.replace('🎥', '').replace(/\s+/g, ' ').trim();
+    $('wpDay').textContent = card ? card.querySelector('.day-header').textContent : '';
+    overlay.classList.add('active'); document.body.style.overflow = 'hidden';
+    try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}
+    try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { wake = w; }); } catch (e) {}
+    paused = false; $('wpPlay').textContent = '⏸';
+    fit(); show(0, false);
+    running = true; lastTs = performance.now(); requestAnimationFrame(tick);
+  }
+  function closePlayer() {
+    running = false; overlay.classList.remove('active'); document.body.style.overflow = '';
+    try { if (wake) { wake.release(); wake = null; } } catch (e) {}
+  }
+
+  $('wpClose').onclick = closePlayer; $('wpDoneClose').onclick = closePlayer;
+  $('wpRestart').onclick = function () { show(0, false); };
+  $('wpPrev').onclick = function () { show(elapsed > 3 || idx === 0 ? idx : idx - 1, false); };
+  $('wpNext').onclick = function () { if (idx + 1 < queue.length) show(idx + 1, false); };
+  $('wpPlay').onclick = function () { paused = !paused; $('wpPlay').textContent = paused ? '▶' : '⏸'; };
+  $('wpMode').onclick = function () {
+    mode = mode === 'guided' ? 'preview' : 'guided';
+    $('wpMode').textContent = mode === 'guided' ? 'Guiado' : 'Resumo'; elapsed = 0;
+  };
+  $('wpSound').onclick = function () { sound = !sound; this.classList.toggle('on', sound); this.textContent = sound ? '🔊' : '🔇'; };
+  window.addEventListener('resize', function () { if (running) fit(); });
+  document.addEventListener('keydown', function (e) {
+    if (!running) return;
+    if (e.key === 'Escape') closePlayer();
+    else if (e.key === ' ') { e.preventDefault(); $('wpPlay').click(); }
+    else if (e.key === 'ArrowRight') $('wpNext').click();
+    else if (e.key === 'ArrowLeft') $('wpPrev').click();
+  });
+
+  // ───────── Ícone 🎥 em cada bloco com exercícios ─────────
+  document.querySelectorAll('.block').forEach(function (block) {
+    if (!block.querySelector('[onclick^="showEx("]')) return;
+    var label = block.querySelector('.block-label'); if (!label) return;
+    var b = document.createElement('button');
+    b.className = 'cam-btn'; b.type = 'button'; b.textContent = '🎥'; b.title = 'Ver o bloco em sequência';
+    b.onclick = function (e) { e.stopPropagation(); openPlayer(block); };
+    label.insertBefore(b, label.firstChild);
+  });
+})();
 </script>
 
 </body>
