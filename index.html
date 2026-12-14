@@ -1075,6 +1075,8 @@
   var REP_SEC = 3;            // segundos por repetição
   var REST_BETWEEN_SETS = 30; // descanso entre séries "to fatigue"
   var BEEP_SEC = 0.6;         // duração do beep ao mudar de exercício
+  var REST_BETWEEN_EX = 30;   // descanso entre exercícios (cool-down e força)
+  var WARN_BEFORE_END = 5;    // aviso (beep duplo) X segundos antes do fim do exercício
   var PREVIEW_DYNAMIC = 6;    // modo Resumo: segundos (exercícios com animação)
   var PREVIEW_STATIC = 4;     // modo Resumo: segundos (imagem fixa)
   // Recortes dos fotogramas das imagens compostas (px da imagem original; ref = largura x altura)
@@ -1083,8 +1085,8 @@
   var $ = function (id) { return document.getElementById(id); };
   var overlay = $('wpOverlay'), canvas = $('wpCanvas'), ctx = canvas.getContext('2d');
   var queue = [], idx = 0, elapsed = 0, paused = false, mode = 'guided', sound = true;
-  var running = false, lastTs = 0, finished = false, audio = null, wake = null;
-  var imgCache = {};
+  var running = false, lastTs = 0, finished = false, audio = null, wake = null, btype = 'warm';
+  var imgCache = {}, prevEl = 0, exTotal = 0;
 
   // ───────── Duração de cada exercício ─────────
   function plan(reps) {
@@ -1185,32 +1187,57 @@
   }
   function fmt(sec) { sec = Math.max(0, Math.ceil(sec)); return Math.floor(sec / 60) + ':' + ('0' + (sec % 60)).slice(-2); }
 
-  function show(i, withBeep) {
-    idx = i; elapsed = 0; finished = false; $('wpDone').classList.remove('active');
+  function show(i, withBeep, dir) {
+    dir = dir || 1;
+    while (mode === 'preview' && queue[i] && queue[i].kind === 'rest') i += dir;
+    i = Math.max(0, Math.min(queue.length - 1, i));
+    idx = i; elapsed = 0; prevEl = 0; finished = false; $('wpDone').classList.remove('active');
     var ex = queue[idx];
-    $('wpName').textContent = ex.name; $('wpReps').textContent = ex.reps;
-    $('wpCount').textContent = 'Exercício ' + (idx + 1) + ' de ' + queue.length;
-    ex.frames = null;
-    loadImg(ex.img).then(function (fr) { if (queue[idx] === ex) { ex.frames = fr; ex.dynamic = !!(fr && fr.fs.length > 1); } });
-    ex.dynamic = !!FR[fileOf(ex.img)];
-    if (withBeep) beep();
-    if (queue[idx + 1]) loadImg(queue[idx + 1].img);
+    if (ex.kind === 'rest') {
+      $('wpName').textContent = 'Descanso'; $('wpReps').textContent = 'A seguir: ' + ex.next.name + ' — ' + ex.next.reps;
+      $('wpCount').textContent = 'Posiciona-te para o exercício ' + ex.next.num + ' de ' + exTotal;
+      ex.still = true; ex.dynamic = false;
+      loadImg(ex.next.img).then(function (fr) { if (queue[idx] === ex) ex.frames = fr; });
+      ex.frames = null;
+    } else {
+      $('wpName').textContent = ex.name; $('wpReps').textContent = ex.reps;
+      $('wpCount').textContent = 'Exercício ' + ex.num + ' de ' + exTotal;
+      ex.frames = null;
+      loadImg(ex.img).then(function (fr) { if (queue[idx] === ex) { ex.frames = fr; ex.dynamic = !!(fr && fr.fs.length > 1); } });
+      ex.dynamic = !!FR[fileOf(ex.img)];
+    }
+    if (withBeep) beep('change');
+    var nx = queue[idx + 1]; if (nx && nx.kind !== 'rest') loadImg(nx.img);
+  }
+  function crossed(t) { return prevEl < t && elapsed >= t; }
+  function events(ex, T) {
+    var p = ex.plan, len = p.work + p.rest, hasNext = idx + 1 < queue.length;
+    for (var k = 1; k < p.sets; k++) {
+      if (btype === 'cool' && crossed(k * len)) beep('set');
+      if (btype === 'strength') {
+        if (crossed(k * len - p.rest)) beep('rest');
+        if (crossed(k * len)) beep('go');
+      }
+    }
+    if ((btype === 'cool' || btype === 'strength') && hasNext && T > WARN_BEFORE_END && crossed(T - WARN_BEFORE_END)) beep('warn');
   }
   function tick(ts) {
     if (!running) return;
     var dt = Math.min(0.1, (ts - lastTs) / 1000); lastTs = ts;
     var ex = queue[idx];
     if (!paused && !finished) {
-      elapsed += dt;
-      if (elapsed >= totalOf(ex)) {
-        if (idx + 1 < queue.length) show(idx + 1, true);
-        else { finished = true; beep(); $('wpDone').classList.add('active'); }
+      prevEl = elapsed; elapsed += dt;
+      var T = totalOf(ex);
+      if (mode === 'guided' && ex.kind !== 'rest') events(ex, T);
+      if (elapsed >= T) {
+        if (idx + 1 < queue.length) show(idx + 1, queue[idx + 1].kind !== 'rest', 1);
+        else { finished = true; beep('change'); $('wpDone').classList.add('active'); }
       }
     }
     ex = queue[idx];
     var tot = totalOf(ex), ph = phaseOf(ex, Math.min(elapsed, tot));
     var fr = ex.frames, k = 0, frac = 0;
-    if (fr && fr.fs.length > 1) {
+    if (fr && fr.fs.length > 1 && !ex.still) {
       var n = fr.fs.length, u = 0;
       if (ph.work) {
         var cyc = (ph.tw % REP_SEC) / REP_SEC, q = cyc < 0.5 ? cyc * 2 : (1 - cyc) * 2;
@@ -1220,31 +1247,47 @@
     }
     draw(fr, k, frac);
     $('wpTime').textContent = fmt(tot - elapsed);
-    $('wpPhase').textContent = ph.label;
+    $('wpPhase').textContent = ex.kind === 'rest' ? 'Descanso — posiciona-te' : ph.label;
     $('wpBarEx').style.width = Math.min(100, elapsed / tot * 100) + '%';
     $('wpBarBlock').style.width = Math.min(100, (idx + Math.min(1, elapsed / tot)) / queue.length * 100) + '%';
     requestAnimationFrame(tick);
   }
 
   // ───────── Som e ecrã ligado ─────────
-  function beep() {
+  function tone(freq, dur, delay) {
+    var o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + (delay || 0);
+    o.type = 'sine'; o.frequency.value = freq; o.connect(g); g.connect(audio.destination);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.4, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.start(t); o.stop(t + dur + 0.05);
+  }
+  // kinds: change (novo exercício) · set (nova série) · rest (entra no descanso) · go (sai do descanso) · warn (aviso de fim)
+  function beep(kind) {
     if (!sound || !audio) return;
     try {
-      var o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
-      o.type = 'sine'; o.frequency.value = 880; o.connect(g); g.connect(audio.destination);
-      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.4, t + 0.03);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + BEEP_SEC);
-      o.start(t); o.stop(t + BEEP_SEC + 0.05);
+      if (kind === 'warn') { tone(880, 0.18, 0); tone(880, 0.18, 0.3); }
+      else if (kind === 'rest') tone(587, BEEP_SEC);
+      else if (kind === 'go') tone(1047, BEEP_SEC);
+      else tone(880, BEEP_SEC);
     } catch (e) {}
   }
 
   // ───────── Abrir / fechar ─────────
   function openPlayer(block) {
-    var items = block.querySelectorAll('[onclick^="showEx("]');
-    queue = [];
+    var items = block.querySelectorAll('[onclick^="showEx("]'), list = [];
     items.forEach(function (el) {
       var m = el.getAttribute('onclick').match(/showEx\('([^']*)','([^']*)','([^']*)'\)/);
-      if (m) queue.push({ name: m[1], reps: m[2], img: m[3], plan: plan(m[2]) });
+      if (m) list.push({ kind: 'ex', name: m[1], reps: m[2], img: m[3], plan: plan(m[2]) });
+    });
+    var lab = block.querySelector('.block-label'), ltxt = lab.textContent;
+    btype = lab.querySelector('.tag-c1,.tag-c2,.tag-c3') ? 'strength' : (/Cool-Down/i.test(ltxt) ? 'cool' : 'warm');
+    exTotal = list.length; queue = [];
+    list.forEach(function (ex, i) {
+      ex.num = i + 1; queue.push(ex);
+      if (btype !== 'warm' && i + 1 < list.length) {
+        var nx = list[i + 1]; nx.num = i + 2;
+        queue.push({ kind: 'rest', next: nx, plan: { sets: 1, work: REST_BETWEEN_EX, rest: 0 } });
+      }
     });
     if (!queue.length) return;
     var label = block.querySelector('.block-label'), card = block.closest('.day-card');
@@ -1264,12 +1307,13 @@
 
   $('wpClose').onclick = closePlayer; $('wpDoneClose').onclick = closePlayer;
   $('wpRestart').onclick = function () { show(0, false); };
-  $('wpPrev').onclick = function () { show(elapsed > 3 || idx === 0 ? idx : idx - 1, false); };
+  $('wpPrev').onclick = function () { show(elapsed > 3 || idx === 0 ? idx : idx - 1, false, -1); };
   $('wpNext').onclick = function () { if (idx + 1 < queue.length) show(idx + 1, false); };
   $('wpPlay').onclick = function () { paused = !paused; $('wpPlay').textContent = paused ? '▶' : '⏸'; };
   $('wpMode').onclick = function () {
     mode = mode === 'guided' ? 'preview' : 'guided';
-    $('wpMode').textContent = mode === 'guided' ? 'Guiado' : 'Resumo'; elapsed = 0;
+    $('wpMode').textContent = mode === 'guided' ? 'Guiado' : 'Resumo'; elapsed = 0; prevEl = 0;
+    if (mode === 'preview' && queue[idx].kind === 'rest') show(idx + 1, false);
   };
   $('wpSound').onclick = function () { sound = !sound; this.classList.toggle('on', sound); this.textContent = sound ? '🔊' : '🔇'; };
   window.addEventListener('resize', function () { if (running) fit(); });
